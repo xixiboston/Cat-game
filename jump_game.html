@@ -1,0 +1,1395 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>猫咪大冒险</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            background: linear-gradient(135deg, #87CEEB 0%, #E0F6FF 100%);
+            font-family: 'Arial', sans-serif;
+        }
+        #gameContainer {
+            position: relative;
+            width: 900px;
+            height: 500px;
+            background: linear-gradient(to bottom, #87CEEB 0%, #E0F6FF 70%, #90EE90 70%, #228B22 100%);
+            border-radius: 10px;
+            overflow: hidden;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+        }
+        #gameCanvas { display: block; }
+        #ui {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            color: #333;
+            font-size: 14px;
+            font-weight: bold;
+        }
+        #ui div { margin-bottom: 5px; }
+        #timerDisplay {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            color: #FF6B6B;
+            font-size: 18px;
+            font-weight: bold;
+            background: rgba(255,255,255,0.9);
+            padding: 5px 10px;
+            border-radius: 10px;
+            display: none;
+        }
+        #bossHP {
+            position: absolute;
+            top: 50px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: #FF0000;
+            font-size: 20px;
+            font-weight: bold;
+            background: rgba(255,255,255,0.9);
+            padding: 5px 15px;
+            border-radius: 10px;
+            display: none;
+        }
+        #instructions {
+            position: absolute;
+            bottom: 10px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: #333;
+            font-size: 10px;
+            text-align: center;
+            background: rgba(255,255,255,0.8);
+            padding: 6px 12px;
+            border-radius: 15px;
+        }
+        #gameOver, #levelComplete, #swapPanel, #victory {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(255,255,255,0.95);
+            padding: 25px;
+            border-radius: 15px;
+            text-align: center;
+            display: none;
+            box-shadow: 0 5px 20px rgba(0,0,0,0.3);
+        }
+        #gameOver h2, #levelComplete h2, #swapPanel h2, #victory h2 { color: #333; margin-bottom: 15px; }
+        #gameOver button, #levelComplete button, #victory button {
+            background: #4CAF50;
+            color: white;
+            border: none;
+            padding: 10px 25px;
+            font-size: 14px;
+            border-radius: 20px;
+            cursor: pointer;
+            margin: 5px;
+        }
+        #gameOver button:hover, #levelComplete button:hover, #victory button:hover { background: #45a049; }
+        .swap-box {
+            display: inline-block;
+            width: 80px;
+            height: 80px;
+            margin: 10px;
+            background: #f0f0f0;
+            border: 3px solid #333;
+            border-radius: 10px;
+            font-size: 40px;
+            line-height: 80px;
+            cursor: pointer;
+            transition: transform 0.2s;
+        }
+        .swap-box:hover { transform: scale(1.1); background: #e0e0e0; }
+        #extraLife {
+            position: absolute;
+            top: 40px;
+            right: 10px;
+            font-size: 24px;
+            display: none;
+        }
+    </style>
+</head>
+<body>
+    <div id="gameContainer">
+        <canvas id="gameCanvas" width="900" height="500"></canvas>
+        
+        <div id="ui">
+            <div>关卡: <span id="level">1</span>/20</div>
+            <div>分数: <span id="score">0</span></div>
+            <div id="powerupStatus"></div>
+            <div id="inventory">道具: 无</div>
+        </div>
+        
+        <div id="timerDisplay"></div>
+        <div id="bossHP"></div>
+        <div id="extraLife">🍲 x0</div>
+        
+        <div id="instructions">
+            方向键移动 | 空格跳跃 | 空格+上箭头超级跳跃 | H喷火 | B放冰 | C使用鱼 | S交换道具 | T使用汤
+        </div>
+        
+        <div id="swapPanel">
+            <h2>选择要交换的道具</h2>
+            <div id="swapBoxes"></div>
+            <button onclick="closeSwapPanel()">取消</button>
+        </div>
+        
+        <div id="levelComplete">
+            <h2>关卡完成!</h2>
+            <p>得分: <span id="levelScore">0</span></p>
+            <button onclick="nextLevel()">下一关</button>
+        </div>
+        
+        <div id="victory">
+            <h2>🎉 恭喜通关！ 🎉</h2>
+            <p>你击败了大Boss！</p>
+            <p>最终得分: <span id="victoryScore">0</span></p>
+            <button onclick="restartGame()">重新开始</button>
+        </div>
+        
+        <div id="gameOver">
+            <h2>游戏结束!</h2>
+            <p>当前得分: <span id="finalScore">0</span></p>
+            <button onclick="retryLevel()">重试本关</button>
+            <button onclick="restartGame()">从第一关开始</button>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        // 游戏状态
+        let gameRunning = true;
+        let currentLevel = 1;
+        let score = 0;
+        let frameCount = 0;
+        const GROUND_Y = 420;
+        
+        // 图片加载
+        const catImage = new Image();
+        catImage.src = 'images/cat.png';
+        
+        const enemyImages = {
+            enemy01: new Image(),
+            enemy02: new Image(),
+            enemy03: new Image()
+        };
+        enemyImages.enemy01.src = 'images/enemy01.png';
+        enemyImages.enemy02.src = 'images/enemy02.png';
+        enemyImages.enemy03.src = 'images/enemy03.png';
+        
+        // 玩家对象 - 添加道具计数功能
+        const player = {
+            x: 50, y: GROUND_Y - 50,
+            width: 45, height: 45,
+            velocityX: 0, velocityY: 0,
+            speed: 4, jumpPower: -13,
+            highJumpPower: -19, // 超级跳跃力度
+            onGround: false, facingRight: true,
+            // 道具计数（支持重复道具）
+            fireCount: 0, iceCount: 0,
+            fishCount: 0, soupCount: 0,
+            // 兼容旧代码的布尔属性
+            get hasFire() { return this.fireCount > 0; },
+            get hasIce() { return this.iceCount > 0; },
+            get hasFish() { return this.fishCount > 0; },
+            get hasSoup() { return this.soupCount > 0; },
+            set hasFire(v) { if(v) this.fireCount++; else this.fireCount = 0; },
+            set hasIce(v) { if(v) this.iceCount++; else this.iceCount = 0; },
+            set hasFish(v) { if(v) this.fishCount++; else this.fishCount = 0; },
+            set hasSoup(v) { if(v) this.soupCount++; else this.soupCount = 0; },
+            invincible: false,
+            lives: 0, // 改为数字，支持多条命
+            isGiant: false,
+            giantTimer: 0,
+            frozen: false, // 玩家被冰冻状态
+            frozenTimer: 0 // 冰冻结束时间
+        };
+        
+        // Boss对象
+        let boss = null;
+        
+        // 按键
+        const keys = {};
+        
+        // 游戏元素
+        let obstacles = [], enemies = [], powerups = [], platforms = [];
+        let fireballs = [], enemyFireballs = [], iceBalls = [], clouds = [];
+        let door = null;
+        
+        // 道具类型定义
+        const POWERUP_TYPES = ['fire', 'ice', 'fish', 'soup'];
+        const POWERUP_EMOJIS = {
+            fire: '🔥', ice: '❄️', fish: '🐟', soup: '🍲', sushi: '🍣'
+        };
+        
+        // 生成随机道具（2个，不重复）
+        function generatePowerups(level) {
+            const types = ['fire', 'ice', 'fish', 'soup'];
+            const shuffled = types.sort(() => 0.5 - Math.random());
+            const selected = shuffled.slice(0, 2);
+            
+            const positions = [
+                { x: 200 + Math.random() * 500, y: 150 + Math.random() * 150 },
+                { x: 300 + Math.random() * 400, y: 200 + Math.random() * 100 }
+            ];
+            
+            return selected.map((type, i) => ({
+                x: positions[i].x,
+                y: positions[i].y,
+                type: type,
+                emoji: POWERUP_EMOJIS[type],
+                width: 35,
+                height: 35,
+                collected: false
+            }));
+        }
+        
+        // 生成敌人
+        function generateEnemies(count, level) {
+            const enemies = [];
+            const types = ['enemy01', 'enemy02', 'enemy03', 'iceEnemy']; // 添加冰冻敌人类型
+
+            for (let i = 0; i < count; i++) {
+                const type = types[Math.floor(Math.random() * types.length)];
+                const x = 150 + Math.random() * 600;
+                const y = Math.random() > 0.5 ? GROUND_Y - 30 : 150 + Math.random() * 150;
+                const vx = 0.5 + Math.random() * 0.8;
+
+                enemies.push({
+                    x: x, y: y,
+                    vx: Math.random() > 0.5 ? vx : -vx,
+                    type: type,
+                    width: type === 'iceEnemy' ? 32 : 28,
+                    height: type === 'iceEnemy' ? 32 : 30,
+                    dead: false, frozen: false,
+                    frozenTimer: 0, id: i,
+                    canShoot: type === 'enemy03' || type === 'iceEnemy',
+                    shootTimer: 0,
+                    isIceEnemy: type === 'iceEnemy' // 标记冰冻敌人
+                });
+            }
+            return enemies;
+        }
+        
+        // 生成平台
+        function generatePlatforms(level) {
+            const platforms = [];
+            const count = 3 + Math.floor(level / 2);
+            
+            for (let i = 0; i < count; i++) {
+                platforms.push({
+                    x: 100 + i * 150 + Math.random() * 50,
+                    y: 150 + Math.random() * 150,
+                    w: 60 + Math.random() * 40,
+                    h: 15
+                });
+            }
+            return platforms;
+        }
+        
+        // 生成障碍物
+        function generateObstacles(level) {
+            const obstacles = [];
+            const count = 2 + Math.floor(level / 3);
+            
+            for (let i = 0; i < count; i++) {
+                obstacles.push({
+                    x: 200 + i * 200 + Math.random() * 100,
+                    y: GROUND_Y - 20,
+                    w: 15, h: 20
+                });
+            }
+            return obstacles;
+        }
+        
+        // 关卡配置 - 扩展到20关
+        const LEVELS = [];
+        
+        // 生成1-19关
+        for (let i = 1; i <= 19; i++) {
+            // 第10关是中Boss关
+            if (i === 10) {
+                LEVELS.push({
+                    platforms: [
+                        { x: 150, y: 300, w: 100, h: 15 },
+                        { x: 400, y: 250, w: 100, h: 15 },
+                        { x: 650, y: 300, w: 100, h: 15 }
+                    ],
+                    obstacles: [],
+                    enemies: [],
+                    powerups: [
+                        { x: 200, y: 250, type: 'fire', emoji: '🔥', width: 35, height: 35, collected: false },
+                        { x: 600, y: 250, type: 'fish', emoji: '🐟', width: 35, height: 35, collected: false }
+                    ],
+                    door: null,
+                    isBossLevel: true,
+                    bossType: 'mid' // 中Boss
+                });
+            } else {
+                LEVELS.push({
+                    platforms: generatePlatforms(i),
+                    obstacles: generateObstacles(i),
+                    enemies: generateEnemies(4 + Math.min(i, 8), i),
+                    powerups: generatePowerups(i),
+                    door: { x: 820, y: GROUND_Y - 60 }
+                });
+            }
+        }
+        
+        // 第20关 - 大Boss关
+        LEVELS.push({
+            platforms: [
+                { x: 100, y: 320, w: 120, h: 15 },
+                { x: 350, y: 280, w: 120, h: 15 },
+                { x: 600, y: 240, w: 120, h: 15 },
+                { x: 750, y: 320, w: 100, h: 15 }
+            ],
+            obstacles: [],
+            enemies: [],
+            powerups: [
+                { x: 150, y: 270, type: 'fire', emoji: '🔥', width: 35, height: 35, collected: false },
+                { x: 400, y: 230, type: 'ice', emoji: '❄️', width: 35, height: 35, collected: false },
+                { x: 650, y: 190, type: 'fish', emoji: '🐟', width: 35, height: 35, collected: false },
+                { x: 800, y: 270, type: 'soup', emoji: '🍲', width: 35, height: 35, collected: false }
+            ],
+            door: null,
+            isBossLevel: true,
+            bossType: 'final' // 大Boss
+        });
+        
+        // 初始化云朵
+        function initClouds() {
+            clouds = [];
+            for (let i = 0; i < 5; i++) {
+                clouds.push({
+                    x: Math.random() * canvas.width,
+                    y: 30 + Math.random() * 100,
+                    speed: 0.3 + Math.random() * 0.3,
+                    size: 25 + Math.random() * 15
+                });
+            }
+        }
+        
+        // 初始化关卡
+        function initLevel() {
+            const levelData = LEVELS[currentLevel - 1];
+            
+            platforms = levelData.platforms.map(p => ({...p}));
+            obstacles = levelData.obstacles.map(o => ({...o}));
+            
+            // 普通关卡
+            if (!levelData.isBossLevel) {
+                enemies = levelData.enemies.map((e, i) => ({
+                    ...e, y: e.y || GROUND_Y - 30,
+                    dead: false, frozen: false,
+                    frozenTimer: 0, id: i
+                }));
+                powerups = levelData.powerups.map(p => ({...p, collected: false}));
+                door = { ...levelData.door, width: 40, height: 60 };
+                boss = null;
+                document.getElementById('bossHP').style.display = 'none';
+            } else {
+                // Boss关
+                enemies = [];
+                powerups = levelData.powerups.map(p => ({...p, collected: false}));
+                door = null;
+                
+                // 根据Boss类型创建不同的Boss
+                if (levelData.bossType === 'final') {
+                    // 大Boss - 第20关 - 更大，需要冰火组合攻击
+                    boss = {
+                        x: 400, y: GROUND_Y - 150,
+                        width: 120, height: 120,
+                        vx: 2.5,
+                        hp: 20,
+                        maxHp: 20,
+                        shootTimer: 0,
+                        dead: false,
+                        bossType: 'final',
+                        frozen: false,
+                        frozenTimer: 0,
+                        canTakeDamage: false // 只有被冰冻后才能受伤
+                    };
+                } else {
+                    // 中Boss - 第10关
+                    boss = {
+                        x: 400, y: GROUND_Y - 100,
+                        width: 80, height: 80,
+                        vx: 1.5,
+                        hp: 10,
+                        maxHp: 10,
+                        shootTimer: 0,
+                        dead: false,
+                        bossType: 'mid'
+                    };
+                }
+                document.getElementById('bossHP').style.display = 'block';
+                updateBossHP();
+            }
+            
+            fireballs = [];
+            enemyFireballs = [];
+            iceBalls = [];
+            
+            player.x = 50;
+            player.y = GROUND_Y - 50;
+            player.velocityX = 0;
+            player.velocityY = 0;
+            // 火和冰都不能跨关保存，每关开始清零
+            player.fireCount = 0;
+            player.iceCount = 0;
+            // 鱼和汤（未使用的）跨关继承
+            player.invincible = false;
+            player.isGiant = false;
+            player.giantTimer = 0;
+            
+            // 检查道具上限（新逻辑：鱼/汤和火/冰分开计算）
+            enforceInventoryLimitNew();
+            
+            updateLivesDisplay(); // 刷新显示
+            document.getElementById('timerDisplay').style.display = 'none';
+            updateInventoryDisplay();
+        }
+        
+        // 道具上限限制：最多3个，超出随机舍弃一个（旧版本，保留兼容）
+        function enforceInventoryLimit() {
+            enforceInventoryLimitNew();
+        }
+        
+        // 新道具上限逻辑：鱼/汤最多3个，火/冰只能x1
+        function enforceInventoryLimitNew() {
+            // 鱼/汤类道具上限3个
+            const consumables = player.fishCount + player.soupCount;
+            if (consumables > 3) {
+                // 优先舍弃鱼
+                while (player.fishCount > 0 && player.fishCount + player.soupCount > 3) {
+                    player.fishCount--;
+                    showPowerupText('道具已满，舍弃了 🐟');
+                }
+                // 如果还是超，舍弃汤
+                while (player.soupCount > 0 && player.fishCount + player.soupCount > 3) {
+                    player.soupCount--;
+                    showPowerupText('道具已满，舍弃了 🍲');
+                }
+            }
+
+            // 火/冰类道具只能x1
+            if (player.fireCount > 1) {
+                player.fireCount = 1;
+                showPowerupText('火道具只能拥有一个！');
+            }
+            if (player.iceCount > 1) {
+                player.iceCount = 1;
+                showPowerupText('冰道具只能拥有一个！');
+            }
+
+            updateInventoryDisplay();
+        }
+        
+        // 更新Boss血量显示
+        function updateBossHP() {
+            if (boss) {
+                const bossName = boss.bossType === 'final' ? '👹 大Boss' : '👑 Boss';
+                document.getElementById('bossHP').textContent = `${bossName} HP: ${boss.hp}/${boss.maxHp}`;
+            }
+        }
+        
+        // 更新道具栏显示 - 支持重复道具显示x1, x2, x3等
+        function updateInventoryDisplay() {
+            const inventory = [];
+            if (player.fireCount > 0) inventory.push(`🔥x${player.fireCount}`);
+            if (player.iceCount > 0) inventory.push(`❄️x${player.iceCount}`);
+            if (player.fishCount > 0) inventory.push(`🐟x${player.fishCount}`);
+            if (player.soupCount > 0) inventory.push(`🍲x${player.soupCount}`);
+            document.getElementById('inventory').textContent = '道具: ' + (inventory.length > 0 ? inventory.join(' ') : '无');
+        }
+        
+        // 绘制函数
+        function drawPlayer() {
+            ctx.save();
+            const scale = player.isGiant ? 2 : 1;
+            ctx.translate(player.x + player.width/2, player.y + player.height/2);
+            ctx.scale(scale, scale);
+            if (!player.facingRight) ctx.scale(-1, 1);
+            
+            if (player.invincible && Math.floor(frameCount / 4) % 2 === 0) {
+                ctx.globalAlpha = 0.5;
+            }
+            
+            if (catImage.complete && catImage.naturalWidth > 0) {
+                ctx.drawImage(catImage, -25, -25, 50, 50);
+            } else {
+                ctx.font = '40px Arial';
+                ctx.textAlign = 'center';
+                ctx.fillText(player.frozen ? '🥶' : '🐱', 0, 10);
+            }
+
+            // 玩家冰冻效果
+            if (player.frozen) {
+                ctx.fillStyle = 'rgba(135, 206, 235, 0.5)';
+                ctx.fillRect(-25, -25, 50, 50);
+                ctx.strokeStyle = '#00BFFF';
+                ctx.lineWidth = 3;
+                ctx.beginPath();
+                ctx.moveTo(-20, -20);
+                ctx.lineTo(-5, -5);
+                ctx.moveTo(15, -25);
+                ctx.lineTo(30, -10);
+                ctx.moveTo(-15, 20);
+                ctx.lineTo(0, 35);
+                ctx.stroke();
+            }
+
+            ctx.restore();
+        }
+        
+        function drawBoss() {
+            if (!boss || boss.dead) return;
+            
+            ctx.save();
+            ctx.translate(boss.x + boss.width/2, boss.y + boss.height/2);
+            if (boss.vx < 0) ctx.scale(-1, 1);
+            
+            // 根据Boss类型绘制不同的外观
+            const img = enemyImages.enemy03;
+            if (boss.bossType === 'final') {
+                // 大Boss - 更大更红
+                if (img && img.complete && img.naturalWidth > 0) {
+                    if (boss.frozen) {
+                        ctx.filter = 'hue-rotate(180deg) saturate(150%) brightness(120%)';
+                    } else {
+                        ctx.filter = 'hue-rotate(-30deg) saturate(150%)';
+                    }
+                    ctx.drawImage(img, -boss.width/2, -boss.height/2, boss.width, boss.height);
+                    ctx.filter = 'none';
+                } else {
+                    ctx.font = '100px Arial';
+                    ctx.textAlign = 'center';
+                    ctx.fillText(boss.frozen ? '🥶' : '👹', 0, 15);
+                }
+                // 冰冻效果覆盖
+                if (boss.frozen) {
+                    ctx.fillStyle = 'rgba(135, 206, 235, 0.5)';
+                    ctx.fillRect(-boss.width/2, -boss.height/2, boss.width, boss.height);
+                    // 冰晶装饰
+                    ctx.strokeStyle = '#4682B4';
+                    ctx.lineWidth = 3;
+                    ctx.beginPath();
+                    ctx.moveTo(-30, -30);
+                    ctx.lineTo(-15, -15);
+                    ctx.moveTo(20, -35);
+                    ctx.lineTo(35, -20);
+                    ctx.moveTo(-25, 25);
+                    ctx.lineTo(-10, 40);
+                    ctx.stroke();
+                }
+                // 大Boss血条更长
+                ctx.fillStyle = '#FF0000';
+                ctx.fillRect(-50, -70, 100 * (boss.hp / boss.maxHp), 12);
+                ctx.strokeStyle = '#000';
+                ctx.lineWidth = 2;
+                ctx.strokeRect(-50, -70, 100, 12);
+                // 冰冻状态提示
+                if (boss.frozen) {
+                    ctx.fillStyle = '#00BFFF';
+                    ctx.font = 'bold 14px Arial';
+                    ctx.textAlign = 'center';
+                    ctx.fillText('❄️ 冰冻中!', 0, -80);
+                }
+            } else {
+                // 中Boss
+                if (img && img.complete && img.naturalWidth > 0) {
+                    ctx.drawImage(img, -boss.width/2, -boss.height/2, boss.width, boss.height);
+                } else {
+                    ctx.font = '60px Arial';
+                    ctx.textAlign = 'center';
+                    ctx.fillText('🦖', 0, 10);
+                }
+                // 血条
+                ctx.fillStyle = '#FF0000';
+                ctx.fillRect(-40, -50, 80 * (boss.hp / boss.maxHp), 10);
+                ctx.strokeStyle = '#000';
+                ctx.lineWidth = 2;
+                ctx.strokeRect(-40, -50, 80, 10);
+            }
+            
+            ctx.restore();
+        }
+        
+        function drawEnemies() {
+            enemies.forEach(e => {
+                if (e.dead) return;
+                
+                ctx.save();
+                ctx.translate(e.x + e.width/2, e.y + e.height/2);
+                if (e.vx < 0) ctx.scale(-1, 1);
+                
+                const img = enemyImages[e.type];
+                
+                if (e.isIceEnemy) {
+                    // 冰冻敌人 - 蓝色的龙
+                    const img = enemyImages['enemy03'];
+                    if (img && img.complete && img.naturalWidth > 0) {
+                        // 使用enemy03图片，添加蓝色滤镜
+                        ctx.filter = 'hue-rotate(180deg) saturate(200%) brightness(110%)';
+                        ctx.drawImage(img, -e.width/2, -e.height/2, e.width, e.height);
+                        ctx.filter = 'none';
+                    } else {
+                        ctx.font = '32px Arial';
+                        ctx.textAlign = 'center';
+                        ctx.fillText('🐲', 0, 10);
+                    }
+                    // 冰冻光环效果
+                    ctx.strokeStyle = '#00BFFF';
+                    ctx.lineWidth = 2;
+                    ctx.beginPath();
+                    ctx.arc(0, 0, 22, 0, Math.PI * 2);
+                    ctx.stroke();
+                    // 冰霜粒子效果
+                    ctx.fillStyle = 'rgba(135, 206, 235, 0.4)';
+                    ctx.beginPath();
+                    ctx.arc(-15, -10, 4, 0, Math.PI * 2);
+                    ctx.arc(12, -15, 3, 0, Math.PI * 2);
+                    ctx.arc(8, 12, 5, 0, Math.PI * 2);
+                    ctx.fill();
+                } else if (img && img.complete && img.naturalWidth > 0) {
+                    if (e.frozen) {
+                        ctx.drawImage(img, -e.width/2, -e.height/2, e.width, e.height);
+                        ctx.fillStyle = 'rgba(135, 206, 235, 0.6)';
+                        ctx.fillRect(-e.width/2, -e.height/2, e.width, e.height);
+                        ctx.strokeStyle = '#4682B4';
+                        ctx.lineWidth = 2;
+                        ctx.beginPath();
+                        ctx.moveTo(-10, -10);
+                        ctx.lineTo(5, 5);
+                        ctx.moveTo(8, -8);
+                        ctx.lineTo(-5, 8);
+                        ctx.stroke();
+                    } else {
+                        ctx.drawImage(img, -e.width/2, -e.height/2, e.width, e.height);
+                    }
+                } else {
+                    ctx.font = '28px Arial';
+                    ctx.textAlign = 'center';
+                    const emoji = e.type === 'enemy03' ? '🐲' : (e.type === 'enemy02' ? '🦎' : '🦖');
+                    ctx.fillText(emoji, 0, 10);
+                    if (e.frozen) {
+                        ctx.fillStyle = 'rgba(135, 206, 235, 0.6)';
+                        ctx.fillRect(-15, -15, 30, 30);
+                    }
+                }
+                ctx.restore();
+            });
+        }
+        
+        function drawDoor() {
+            if (!door) return;
+            
+            ctx.fillStyle = '#8B4513';
+            ctx.fillRect(door.x, door.y, door.width, door.height);
+            ctx.strokeStyle = '#654321';
+            ctx.lineWidth = 3;
+            ctx.strokeRect(door.x, door.y, door.width, door.height);
+            ctx.fillStyle = '#FFD700';
+            ctx.beginPath();
+            ctx.arc(door.x + 30, door.y + 30, 5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#4CAF50';
+            ctx.font = '12px Arial';
+            ctx.fillText('出口', door.x + 8, door.y - 5);
+        }
+        
+        function drawFireballs() {
+            fireballs.forEach(f => {
+                ctx.fillStyle = '#FF4500';
+                ctx.beginPath();
+                ctx.arc(f.x, f.y, 8, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = '#FFD700';
+                ctx.beginPath();
+                ctx.arc(f.x - 2, f.y - 2, 4, 0, Math.PI * 2);
+                ctx.fill();
+            });
+        }
+        
+        function drawEnemyFireballs() {
+            enemyFireballs.forEach(f => {
+                ctx.fillStyle = '#FF4500';
+                ctx.beginPath();
+                ctx.arc(f.x, f.y, 10, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = '#FFD700';
+                ctx.beginPath();
+                ctx.arc(f.x - 3, f.y - 3, 5, 0, Math.PI * 2);
+                ctx.fill();
+            });
+        }
+
+        function drawIceBalls() {
+            iceBalls.forEach(f => {
+                // 冰球主体
+                ctx.fillStyle = '#00BFFF';
+                ctx.beginPath();
+                ctx.arc(f.x, f.y, 10, 0, Math.PI * 2);
+                ctx.fill();
+                // 冰球内核
+                ctx.fillStyle = '#87CEEB';
+                ctx.beginPath();
+                ctx.arc(f.x - 2, f.y - 2, 5, 0, Math.PI * 2);
+                ctx.fill();
+                // 冰晶效果
+                ctx.strokeStyle = '#FFFFFF';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.moveTo(f.x - 6, f.y);
+                ctx.lineTo(f.x + 6, f.y);
+                ctx.moveTo(f.x, f.y - 6);
+                ctx.lineTo(f.x, f.y + 6);
+                ctx.stroke();
+            });
+        }
+        
+        function drawPlatforms() {
+            ctx.fillStyle = '#8B7355';
+            platforms.forEach(p => {
+                ctx.fillRect(p.x, p.y, p.w, p.h);
+                ctx.fillStyle = '#7CFC00';
+                ctx.fillRect(p.x, p.y, p.w, 3);
+                ctx.fillStyle = '#8B7355';
+            });
+        }
+        
+        function drawObstacles() {
+            ctx.fillStyle = '#696969';
+            obstacles.forEach(o => ctx.fillRect(o.x, o.y, o.w, o.h));
+        }
+        
+        function drawPowerups() {
+            powerups.forEach(p => {
+                if (p.collected) return;
+                ctx.font = '28px Arial';
+                ctx.textAlign = 'center';
+                ctx.fillText(p.emoji, p.x + p.width/2, p.y + p.height/2 + 8);
+            });
+        }
+        
+        function drawClouds() {
+            ctx.fillStyle = 'rgba(255,255,255,0.8)';
+            clouds.forEach(c => {
+                ctx.beginPath();
+                ctx.arc(c.x, c.y, c.size, 0, Math.PI * 2);
+                ctx.arc(c.x + c.size * 0.7, c.y - c.size * 0.2, c.size * 0.8, 0, Math.PI * 2);
+                ctx.fill();
+                c.x -= c.speed;
+                if (c.x < -100) c.x = canvas.width + 50;
+            });
+        }
+        
+        // 碰撞检测
+        function checkCollision(a, b) {
+            const aWidth = a.isGiant ? a.width * 2 : a.width;
+            const aHeight = a.isGiant ? a.height * 2 : a.height;
+            return a.x < b.x + (b.width || 0) &&
+                   a.x + aWidth > b.x &&
+                   a.y < b.y + (b.height || 0) &&
+                   a.y + aHeight > b.y;
+        }
+        
+        // 使用鱼道具
+        function useFish() {
+            if (player.fishCount <= 0 || player.isGiant) return;
+            player.fishCount--;
+            player.isGiant = true;
+            player.giantTimer = 5000;
+            updateInventoryDisplay();
+            showPowerupText('变超大！直接碰死敌人！');
+        }
+
+        // 使用汤道具
+        function useSoup() {
+            if (player.soupCount <= 0) return;
+            player.soupCount--;
+            player.lives++;
+            updateLivesDisplay();
+            updateInventoryDisplay();
+            showPowerupText('获得额外生命！');
+        }
+        
+        // 更新生命值显示
+        function updateLivesDisplay() {
+            const lifeEl = document.getElementById('extraLife');
+            lifeEl.textContent = `🍲 x${player.lives}`;
+            lifeEl.style.display = player.lives > 0 ? 'block' : 'none';
+        }
+        
+        // 打开交换道具面板
+        function openSwapPanel() {
+            const available = [];
+            if (player.fireCount > 0) available.push('fire');
+            if (player.iceCount > 0) available.push('ice');
+            if (player.fishCount > 0) available.push('fish');
+            if (player.soupCount > 0) available.push('soup');
+
+            if (available.length < 2) {
+                showPowerupText('需要至少2个道具才能交换！');
+                return;
+            }
+
+            gameRunning = false;
+            const swapBoxes = document.getElementById('swapBoxes');
+            swapBoxes.innerHTML = '';
+
+            available.forEach(type => {
+                const box = document.createElement('div');
+                box.className = 'swap-box';
+                box.textContent = POWERUP_EMOJIS[type];
+                box.onclick = () => swapPowerup(type);
+                swapBoxes.appendChild(box);
+            });
+
+            document.getElementById('swapPanel').style.display = 'block';
+        }
+
+        // 交换道具
+        function swapPowerup(typeToSwap) {
+            // 递减要交换的道具
+            if (typeToSwap === 'fire') player.fireCount--;
+            if (typeToSwap === 'ice') player.iceCount--;
+            if (typeToSwap === 'fish') player.fishCount--;
+            if (typeToSwap === 'soup') player.soupCount--;
+
+            // 随机获得一个新道具（可以与原来的不同类型）
+            const newType = POWERUP_TYPES[Math.floor(Math.random() * POWERUP_TYPES.length)];
+
+            if (newType === 'fire') player.fireCount++;
+            else if (newType === 'ice') player.iceCount++;
+            else if (newType === 'fish') player.fishCount++;
+            else if (newType === 'soup') player.soupCount++;
+
+            updateInventoryDisplay();
+            closeSwapPanel();
+            showPowerupText(`交换成功！获得${POWERUP_EMOJIS[newType]}`);
+        }
+        
+        function closeSwapPanel() {
+            document.getElementById('swapPanel').style.display = 'none';
+            gameRunning = true;
+        }
+        
+        // 喷火 - 有道具就可以无限使用直到关卡结束
+        function shootFire() {
+            if (player.fireCount <= 0) return;
+            fireballs.push({
+                x: player.x + (player.facingRight ? player.width : 0),
+                y: player.y + player.height/2,
+                vx: player.facingRight ? 8 : -8,
+                vy: 0
+            });
+        }
+
+        // 放冰 - 有道具就可以无限使用直到关卡结束
+        function shootIce() {
+            if (player.iceCount <= 0) return;
+
+            // 检查是否可以冰冻大Boss
+            if (boss && !boss.dead && boss.bossType === 'final' && !boss.frozen) {
+                const dist = Math.hypot(boss.x + boss.width/2 - player.x, boss.y + boss.height/2 - player.y);
+                if (dist < 200) {
+                    boss.frozen = true;
+                    boss.canTakeDamage = true;
+                    boss.frozenTimer = Date.now() + 5000; // 大Boss只能被冰5秒
+                    showPowerupText('大Boss被冰冻！快用火攻击！');
+                    return;
+                }
+            }
+
+            let nearest = null;
+            let minDist = 150;
+
+            enemies.forEach(e => {
+                if (e.dead || e.frozen) return;
+                const dist = Math.hypot(e.x - player.x, e.y - player.y);
+                if (dist < minDist) {
+                    minDist = dist;
+                    nearest = e;
+                }
+            });
+
+            if (nearest) {
+                nearest.frozen = true;
+                nearest.frozenTimer = Date.now() + 30000;
+                showPowerupText('冰冻！');
+            }
+        }
+        
+        function showPowerupText(text) {
+            const status = document.getElementById('powerupStatus');
+            status.textContent = text;
+            setTimeout(() => status.textContent = '', 2000);
+        }
+        
+        // 更新游戏
+        function update() {
+            if (!gameRunning) return;
+            frameCount++;
+
+            // 更新玩家冰冻状态
+            if (player.frozen) {
+                if (Date.now() > player.frozenTimer) {
+                    player.frozen = false;
+                    showPowerupText('❄️ 冰冻解除！');
+                } else {
+                    // 冰冻时显示倒计时
+                    const frozenSeconds = Math.ceil((player.frozenTimer - Date.now()) / 1000);
+                    const timerDisplay = document.getElementById('timerDisplay');
+                    timerDisplay.textContent = `❄️冰冻: ${frozenSeconds}秒`;
+                    timerDisplay.style.display = 'block';
+                    timerDisplay.style.color = '#00BFFF';
+                }
+            }
+
+            // 更新鱼道具计时器
+            if (player.isGiant) {
+                player.giantTimer -= 16;
+                const seconds = Math.ceil(player.giantTimer / 1000);
+                const timerDisplay = document.getElementById('timerDisplay');
+                timerDisplay.textContent = `🐟超大: ${seconds}秒`;
+                timerDisplay.style.display = 'block';
+                timerDisplay.style.color = '#FF6B6B';
+
+                if (player.giantTimer <= 0) {
+                    player.isGiant = false;
+                    timerDisplay.style.display = 'none';
+                    showPowerupText('超大效果结束！');
+                }
+            }
+
+            // 移动（冰冻时不能移动）
+            if (!player.frozen) {
+                if (keys['ArrowLeft'] || keys['KeyA']) {
+                    player.velocityX = -player.speed;
+                    player.facingRight = false;
+                } else if (keys['ArrowRight'] || keys['KeyD']) {
+                    player.velocityX = player.speed;
+                    player.facingRight = true;
+                } else {
+                    player.velocityX *= 0.8;
+                }
+
+                player.x += player.velocityX;
+                player.x = Math.max(0, Math.min(canvas.width - player.width, player.x));
+
+                // 重力
+                player.velocityY += 0.5;
+                player.y += player.velocityY;
+            }
+            player.onGround = false;
+            
+            // 平台碰撞
+            platforms.forEach(p => {
+                if (player.x + player.width > p.x && player.x < p.x + p.w &&
+                    player.y + player.height > p.y && player.y + player.height < p.y + p.h + 10 &&
+                    player.velocityY >= 0) {
+                    player.y = p.y - player.height;
+                    player.velocityY = 0;
+                    player.onGround = true;
+                }
+            });
+            
+            // 地面
+            if (player.y > GROUND_Y - player.height) {
+                player.y = GROUND_Y - player.height;
+                player.velocityY = 0;
+                player.onGround = true;
+            }
+            
+            // 跳跃
+            if ((keys['Space'] || keys['ArrowUp'] || keys['KeyW']) && player.onGround) {
+                if (keys['Space'] && keys['ArrowUp']) {
+                    player.velocityY = player.highJumpPower; // 超级跳跃
+                    showPowerupText('超级跳跃！');
+                } else {
+                    player.velocityY = player.jumpPower; // 普通跳跃
+                }
+                player.onGround = false;
+            }
+            
+            // Boss更新
+            if (boss && !boss.dead) {
+                // 大Boss冰冻状态检查
+                if (boss.bossType === 'final' && boss.frozen) {
+                    if (Date.now() > boss.frozenTimer) {
+                        boss.frozen = false;
+                        boss.canTakeDamage = false;
+                        showPowerupText('大Boss解冻了！快再冰住他！');
+                    }
+                }
+
+                // 只有非冰冻状态才移动
+                if (!boss.frozen) {
+                    boss.x += boss.vx;
+                    if (boss.x < 100 || boss.x > 700) boss.vx *= -1;
+                }
+
+                // Boss吐火（冰冻时不吐火）
+                if (!boss.frozen) {
+                    boss.shootTimer++;
+                    if (boss.shootTimer > 80) {
+                        boss.shootTimer = 0;
+                        enemyFireballs.push({
+                            x: boss.x + (boss.vx > 0 ? boss.width : 0),
+                            y: boss.y + boss.height/2,
+                            vx: boss.vx > 0 ? 6 : -6,
+                            vy: 0
+                        });
+                    }
+                }
+            }
+            
+            // 更新普通敌人
+            enemies.forEach(e => {
+                if (e.dead) return;
+                
+                if (e.frozen && Date.now() > e.frozenTimer) {
+                    e.frozen = false;
+                }
+                
+                if (!e.frozen) {
+                    e.x += e.vx;
+                    if (e.x < 50 || e.x > canvas.width - 100) e.vx *= -1;
+                    platforms.forEach(p => {
+                        if (e.x > p.x && e.x < p.x + p.w && e.y + e.height >= p.y) {
+                            if (e.x <= p.x + 5 || e.x + e.width >= p.x + p.w - 5) e.vx *= -1;
+                        }
+                    });
+                    
+                    if (e.canShoot && e.type === 'enemy03') {
+                        e.shootTimer++;
+                        if (e.shootTimer > 120) {
+                            e.shootTimer = 0;
+                            enemyFireballs.push({
+                                x: e.x + (e.vx > 0 ? e.width : 0),
+                                y: e.y + e.height/2,
+                                vx: e.vx > 0 ? 5 : -5,
+                                vy: 0
+                            });
+                        }
+                    } else if (e.canShoot && e.isIceEnemy) {
+                        // 冰龙发射冰球
+                        e.shootTimer++;
+                        if (e.shootTimer > 150) {
+                            e.shootTimer = 0;
+                            iceBalls.push({
+                                x: e.x + (e.vx > 0 ? e.width : 0),
+                                y: e.y + e.height/2,
+                                vx: e.vx > 0 ? 4 : -4,
+                                vy: 0
+                            });
+                        }
+                    }
+                }
+            });
+            
+            // 火球更新（对Boss和敌人都有效）
+            fireballs = fireballs.filter(f => {
+                f.x += f.vx;
+
+                // 检查是否击中Boss
+                if (boss && !boss.dead) {
+                    const hitDist = boss.bossType === 'final' ? 70 : 50;
+                    if (Math.hypot(f.x - (boss.x + boss.width/2), f.y - (boss.y + boss.height/2)) < hitDist) {
+                        // 大Boss只有在被冰冻时才能受到伤害
+                        if (boss.bossType === 'final') {
+                            if (boss.canTakeDamage && boss.frozen) {
+                                boss.hp--;
+                                updateBossHP();
+                                showPowerupText(`命中！剩余 ${boss.hp} 次`);
+                                if (boss.hp <= 0) {
+                                    boss.dead = true;
+                                    score += 1000;
+                                    victory();
+                                }
+                            } else {
+                                showPowerupText('大Boss太硬了！先冰冻他！');
+                            }
+                        } else {
+                            // 中Boss正常受到伤害
+                            boss.hp--;
+                            updateBossHP();
+                            if (boss.hp <= 0) {
+                                boss.dead = true;
+                                score += 500;
+                                victory();
+                            }
+                        }
+                        return false;
+                    }
+                }
+
+                // 检查是否击中普通敌人
+                for (let e of enemies) {
+                    if (!e.dead && !e.frozen &&
+                        Math.hypot(f.x - (e.x + e.width/2), f.y - (e.y + e.height/2)) < 25) {
+                        e.dead = true;
+                        score += 20;
+                        return false;
+                    }
+                }
+                return f.x > 0 && f.x < canvas.width;
+            });
+            
+            // 敌人火球更新
+            enemyFireballs = enemyFireballs.filter(f => {
+                f.x += f.vx;
+                if (Math.hypot(f.x - (player.x + player.width/2), f.y - (player.y + player.height/2)) < (player.isGiant ? 50 : 30)) {
+                    if (player.isGiant) {
+                        return false; // 变大时火球消失且不受伤
+                    } else if (player.lives > 0) {
+                        player.lives--;
+                        updateLivesDisplay();
+                        showPowerupText(`失去一条命！剩余: ${player.lives}`);
+                        player.invincible = true;
+                        setTimeout(() => player.invincible = false, 1000);
+                        return false;
+                    } else {
+                        gameOver();
+                        return false;
+                    }
+                }
+                return f.x > 0 && f.x < canvas.width;
+            });
+
+            // 冰龙冰球更新
+            iceBalls = iceBalls.filter(f => {
+                f.x += f.vx;
+                if (Math.hypot(f.x - (player.x + player.width/2), f.y - (player.y + player.height/2)) < (player.isGiant ? 50 : 30)) {
+                    if (player.isGiant) {
+                        return false; // 变大时冰球消失且不被冰冻
+                    } else if (!player.frozen && !player.invincible) {
+                        // 命中玩家，冰冻5秒
+                        player.frozen = true;
+                        player.frozenTimer = Date.now() + 5000;
+                        showPowerupText('❄️ 被冰球击中！冰冻5秒！');
+                        return false;
+                    }
+                }
+                return f.x > 0 && f.x < canvas.width;
+            });
+            
+            // 玩家与Boss碰撞
+            if (boss && !boss.dead && checkCollision(player, boss)) {
+                // 大Boss被冰冻时不造成伤害
+                if (boss.bossType === 'final' && boss.frozen) {
+                    // 冰冻状态不造成伤害，可以安全接触
+                } else if (player.isGiant) {
+                    // 变大时碰到Boss，Boss掉血
+                    boss.hp -= 0.05; // 持续接触掉血
+                    updateBossHP();
+                    if (boss.hp <= 0) {
+                        boss.dead = true;
+                        score += 500;
+                        victory();
+                    }
+                } else if (player.lives > 0) {
+                    player.lives--;
+                    updateLivesDisplay();
+                    player.invincible = true;
+                    setTimeout(() => player.invincible = false, 1000);
+                    showPowerupText(`失去一条命！剩余: ${player.lives}`);
+                } else if (!player.invincible) {
+                    gameOver();
+                }
+            }
+            
+            // 玩家与普通敌人碰撞
+            enemies.forEach(e => {
+                if (e.dead) return;
+
+                if (checkCollision(player, e)) {
+                    if (player.isGiant) {
+                        e.dead = true;
+                        score += 30;
+                        showPowerupText('撞飞敌人！');
+                    } else if (player.velocityY > 0 && player.y + player.height < e.y + e.height/2) {
+                        e.dead = true;
+                        player.velocityY = -8;
+                        score += 20;
+                    } else if (e.isIceEnemy && !player.frozen) {
+                        // 冰冻敌人碰到玩家，玩家被冰冻5秒
+                        player.frozen = true;
+                        player.frozenTimer = Date.now() + 5000;
+                        showPowerupText('❄️ 被冰龙碰到！冰冻5秒！');
+                    } else if (!player.invincible && !player.frozen) {
+                        if (player.lives > 0) {
+                            player.lives--;
+                            updateLivesDisplay();
+                            player.invincible = true;
+                            setTimeout(() => player.invincible = false, 1000);
+                            showPowerupText(`失去一条命！剩余: ${player.lives}`);
+                        } else {
+                            gameOver();
+                        }
+                    }
+                }
+            });
+            
+            // 道具收集
+            powerups.forEach(p => {
+                if (!p.collected && checkCollision(player, p)) {
+                    p.collected = true;
+                    score += 10;
+
+                    if (p.type === 'fire') {
+                        player.fireCount++;
+                        showPowerupText('获得喷火！按H使用');
+                    } else if (p.type === 'ice') {
+                        player.iceCount++;
+                        showPowerupText('获得冰冻！按B使用');
+                    } else if (p.type === 'fish') {
+                        player.fishCount++;
+                        showPowerupText('获得鱼！按C使用变超大');
+                    } else if (p.type === 'soup') {
+                        player.soupCount++;
+                        showPowerupText('获得汤！按T使用第二条命');
+                    }
+                    enforceInventoryLimit(); // 每次收集道具后检查上限
+                    updateInventoryDisplay();
+                }
+            });
+            
+            // 障碍物碰撞
+            obstacles.forEach(o => {
+                if (checkCollision(player, o)) {
+                    if (player.x + player.width/2 < o.x + o.w/2) {
+                        player.x = o.x - player.width;
+                    } else {
+                        player.x = o.x + o.w;
+                    }
+                    player.velocityX = 0;
+                }
+            });
+            
+            // 检查关卡完成（非Boss关）
+            if (door && checkCollision(player, door)) {
+                const allEnemiesDead = enemies.every(e => e.dead);
+                if (allEnemiesDead) {
+                    levelComplete();
+                }
+            }
+            
+            document.getElementById('score').textContent = score;
+        }
+        
+        // 绘制
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            drawClouds();
+            
+            ctx.fillStyle = '#228B22';
+            ctx.fillRect(0, GROUND_Y, canvas.width, canvas.height - GROUND_Y);
+            ctx.fillStyle = '#32CD32';
+            ctx.fillRect(0, GROUND_Y, canvas.width, 5);
+            
+            drawPlatforms();
+            drawDoor();
+            drawPowerups();
+            drawObstacles();
+            drawEnemies();
+            drawBoss();
+            drawFireballs();
+            drawEnemyFireballs();
+            drawIceBalls();
+            drawPlayer();
+        }
+        
+        function gameLoop() {
+            update();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+        
+        function levelComplete() {
+            gameRunning = false;
+            document.getElementById('levelScore').textContent = score;
+            document.getElementById('levelComplete').style.display = 'block';
+        }
+        
+        function nextLevel() {
+            document.getElementById('levelComplete').style.display = 'none';
+            if (currentLevel < 20) {
+                currentLevel++;
+                document.getElementById('level').textContent = currentLevel;
+                initLevel();
+                gameRunning = true;
+            }
+        }
+        
+        function victory() {
+            gameRunning = false;
+            document.getElementById('victoryScore').textContent = score;
+            document.getElementById('victory').style.display = 'block';
+            document.getElementById('bossHP').style.display = 'none';
+        }
+        
+        function gameOver() {
+            gameRunning = false;
+            document.getElementById('finalScore').textContent = score;
+            document.getElementById('gameOver').style.display = 'block';
+        }
+        
+        function restartGame() {
+            gameRunning = true;
+            currentLevel = 1;
+            score = 0;
+            player.lives = 0; // 重置生命
+            player.fireCount = 0; // 重置道具
+            player.iceCount = 0;
+            player.fishCount = 0;
+            player.soupCount = 0;
+            document.getElementById('level').textContent = currentLevel;
+            document.getElementById('score').textContent = score;
+            document.getElementById('gameOver').style.display = 'none';
+            document.getElementById('victory').style.display = 'none';
+            initLevel();
+        }
+        
+        // 重试当前关卡
+        function retryLevel() {
+            gameRunning = true;
+            document.getElementById('gameOver').style.display = 'none';
+            initLevel();
+        }
+        
+        // 键盘事件
+        document.addEventListener('keydown', (e) => {
+            keys[e.code] = true;
+            if (e.code === 'KeyH') shootFire();
+            if (e.code === 'KeyB') shootIce();
+            if (e.code === 'KeyC') useFish();
+            if (e.code === 'KeyS') openSwapPanel();
+            if (e.code === 'KeyT') useSoup();
+            if (e.code === 'Space') e.preventDefault();
+        });
+        
+        document.addEventListener('keyup', (e) => {
+            keys[e.code] = false;
+        });
+        
+        // 初始化
+        initClouds();
+        initLevel();
+        gameLoop();
+    </script>
+</body>
+</html>
